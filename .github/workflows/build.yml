@@ -30,13 +30,16 @@ jobs:
         shell: pwsh
         run: |
           $setup = Get-ChildItem dist\Crypto-Volume-Universe-Setup-*.exe | Select-Object -First 1
-          Start-Process $setup.FullName -ArgumentList '/S','/currentuser' -Wait
-          $exe = "$env:LOCALAPPDATA\Programs\crypto-volume-universe\Crypto Volume Universe.exe"
-          if (!(Test-Path $exe)) { $exe = (Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'Crypto Volume Universe.exe' | Select-Object -First 1).FullName }
-          if (!$exe) {
-            Get-ChildItem "$env:LOCALAPPDATA\Programs", "$env:ProgramFiles", "${env:ProgramFiles(x86)}" -Recurse -Filter '*Volume Universe*.exe' -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "FOUND $($_.FullName)" }
-            Write-Host "INSTALLCHECK FAIL app not installed in the user folder"; exit 1
-          }
+          $p = Start-Process $setup.FullName -ArgumentList '/S','/currentuser' -PassThru -Wait
+          Write-Host "INSTALLCHECK installer exit code $($p.ExitCode), size $([math]::Round($setup.Length/1MB)) MB"
+          Start-Sleep -Seconds 20
+          $keys = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+          $reg = Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'Crypto Volume Universe*' } | Select-Object -First 1
+          Write-Host "INSTALLCHECK registry: $($reg.DisplayName) | $($reg.UninstallString)"
+          Get-ChildItem "$env:LOCALAPPDATA\Programs" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "FOUND $($_.FullName)" }
+          $dir = if ($reg.UninstallString -match '"([^"]+)\\[^"\\]+\.exe"') { $Matches[1] } else { "$env:LOCALAPPDATA\Programs\crypto-volume-universe" }
+          $exe = Join-Path $dir 'Crypto Volume Universe.exe'
+          if (!(Test-Path $exe)) { Write-Host "INSTALLCHECK FAIL no program at $exe"; exit 1 }
           Write-Host "INSTALLCHECK installed at $exe"
           $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Crypto Volume Universe.lnk'
           if (!(Test-Path $lnk)) { Write-Host 'INSTALLCHECK FAIL desktop shortcut missing'; exit 1 }
