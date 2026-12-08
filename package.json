@@ -15,7 +15,7 @@
     "dist": "electron-builder --win nsis portable --x64 --publish never"
   },
   "dependencies": { "three": "0.180.0", "ws": "^8.18.0" },
-  "devDependencies": { "electron": "^38.0.0", "electron-builder": "^25.1.8" },
+  "devDependencies": { "electron": "^38.0.0", "electron-builder": "^26.18.0" },
   "build": {
     "appId": "com.oilquest.cryptovolumeuniverse",
     "productName": "Crypto Volume Universe",
