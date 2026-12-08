@@ -30,17 +30,21 @@ jobs:
         shell: pwsh
         run: |
           $setup = Get-ChildItem dist\Crypto-Volume-Universe-Setup-*.exe | Select-Object -First 1
-          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          Start-Process $setup.FullName -ArgumentList '/S','/currentuser' -Wait
           $exe = "$env:LOCALAPPDATA\Programs\crypto-volume-universe\Crypto Volume Universe.exe"
           if (!(Test-Path $exe)) { $exe = (Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'Crypto Volume Universe.exe' | Select-Object -First 1).FullName }
-          if (!$exe) { throw 'app not installed' }
+          if (!$exe) {
+            Get-ChildItem "$env:LOCALAPPDATA\Programs", "$env:ProgramFiles", "${env:ProgramFiles(x86)}" -Recurse -Filter '*Volume Universe*.exe' -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "FOUND $($_.FullName)" }
+            Write-Host "INSTALLCHECK FAIL app not installed in the user folder"; exit 1
+          }
+          Write-Host "INSTALLCHECK installed at $exe"
           $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Crypto Volume Universe.lnk'
-          if (!(Test-Path $lnk)) { throw 'desktop shortcut missing' }
+          if (!(Test-Path $lnk)) { Write-Host 'INSTALLCHECK FAIL desktop shortcut missing'; exit 1 }
           Start-Process $lnk
           Start-Sleep -Seconds 40
-          if (!(Get-Process 'Crypto Volume Universe' -ErrorAction SilentlyContinue)) { throw 'app is not running' }
+          if (!(Get-Process 'Crypto Volume Universe' -ErrorAction SilentlyContinue)) { Write-Host 'INSTALLCHECK FAIL app is not running'; exit 1 }
           $db = "$env:APPDATA\Crypto Volume Universe\data\universe.db"
-          if (!(Test-Path $db)) { throw 'database was not created' }
+          if (!(Test-Path $db)) { Write-Host 'INSTALLCHECK FAIL database was not created'; exit 1 }
           Write-Host "INSTALLCHECK OK exe, shortcut, running, database"
           Stop-Process -Name 'Crypto Volume Universe' -Force
           Start-Sleep -Seconds 5

@@ -58,6 +58,7 @@ class Http {
         err.status = res.status; err.kind = 'http';
         throw err;
       }
+      if (!text) { const err = new Error(`Empty reply (HTTP ${res.status}; often a country or network block)`); err.status = res.status; err.kind = 'http'; throw err; }
       return JSON.parse(text);
     } catch (e) {
       const kind = ctl.signal.aborted ? 'timeout' : classify(e);
@@ -98,7 +99,7 @@ class Http {
       catch (e) {
         last = e;
         if (e.status === 429 || e.status === 418) { if (gate) gate.penalise(e.status === 418 ? 300000 : 60000); throw e; }
-        if (e.status && e.status < 500 && e.status !== 403 && e.status !== 451) throw e;
+        if (e.status && e.status >= 300 && e.status < 500 && e.status !== 403 && e.status !== 451) throw e;
       }
     }
     throw last;
