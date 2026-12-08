@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<title>Crypto Volume Universe</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<nav id="nav">
+  <div class="brand"><span class="orb"></span><b>Volume Universe</b></div>
+  <button data-view="universe" class="on"><i>◉</i><span>Universe</span></button>
+  <button data-view="leaders"><i>▤</i><span>Volume leaders</span></button>
+  <button data-view="surge"><i>⚡</i><span>Volume surge</span></button>
+  <button data-view="connect"><i>⇄</i><span>Connection &amp; data</span></button>
+  <button data-view="settings"><i>⚙</i><span>Settings</span></button>
+  <button id="collapse" title="Collapse menu"><i>«</i><span>Collapse</span></button>
+</nav>
+<header>
+  <input id="search" type="search" placeholder="Search coin…" autocomplete="off">
+  <div class="seg" id="tf"><button>1m</button><button>5m</button><button>15m</button><button>1h</button><button class="on">24h</button><button>7d</button></div>
+  <select id="market"><option value="all">Spot + Futures</option><option value="spot">Spot only</option><option value="perp">USDT perpetuals only</option></select>
+  <select id="exchange"><option value="all">All exchanges</option><option value="binance">Binance</option><option value="bybit">Bybit</option><option value="okx">OKX</option></select>
+  <select id="mode" title="How much internet data the app may use"><option value="smart">Smart data</option><option value="saver">Data saver</option><option value="full">Full (heavy data)</option></select>
+  <div class="spacer"></div>
+  <div id="pills"></div>
+  <div class="meta"><span id="updated">connecting…</span><span id="usage"></span></div>
+</header>
+<main>
+  <section id="view-universe" class="view on">
+    <canvas id="gl"></canvas><canvas id="labels"></canvas>
+    <div id="stats"></div>
+    <div id="legend"><span><em class="g"></em>Buyers dominate</span><span><em class="r"></em>Sellers dominate</span><span><em class="n"></em>Balanced or unknown</span><span>Size = volume · Pulse = surge</span></div>
+    <div id="camera"><button id="reset" title="Reset camera">⟲</button><button id="full" title="Full screen">⛶</button></div>
+    <div id="tip" hidden></div>
+    <div id="empty"></div>
+  </section>
+  <section id="view-leaders" class="view scroll"></section>
+  <section id="view-surge" class="view scroll"></section>
+  <section id="view-connect" class="view scroll"></section>
+  <section id="view-settings" class="view scroll"></section>
+  <aside id="detail" hidden></aside>
+  <div id="banner" hidden></div>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

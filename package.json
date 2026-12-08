@@ -1,0 +1,33 @@
+{
+  "name": "crypto-volume-universe",
+  "productName": "Crypto Volume Universe",
+  "version": "1.0.0",
+  "description": "Real-time 3D cryptocurrency volume intelligence for Binance, Bybit and OKX.",
+  "main": "main.js",
+  "author": "Newman Ogoloma",
+  "license": "UNLICENSED",
+  "private": true,
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "electron .",
+    "web": "node server.js",
+    "test": "node --test test/*.test.js",
+    "dist": "electron-builder --win nsis portable --x64 --publish never"
+  },
+  "dependencies": { "three": "0.180.0", "ws": "^8.18.0" },
+  "devDependencies": { "electron": "^38.0.0", "electron-builder": "^25.1.8" },
+  "build": {
+    "appId": "com.oilquest.cryptovolumeuniverse",
+    "productName": "Crypto Volume Universe",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["main.js", "host.js", "server.js", "src/**/*", "renderer/**/*", "build/icon.png", "package.json"],
+    "win": { "icon": "build/icon.ico", "target": ["nsis", "portable"] },
+    "nsis": {
+      "artifactName": "Crypto-Volume-Universe-Setup-${version}.${ext}",
+      "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true, "createStartMenuShortcut": true,
+      "deleteAppDataOnUninstall": false, "shortcutName": "Crypto Volume Universe"
+    },
+    "portable": { "artifactName": "Crypto-Volume-Universe-Portable-${version}.${ext}" }
+  }
+}

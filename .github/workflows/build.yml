@@ -1,0 +1,65 @@
+name: Build Windows app
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  live-check:
+    # real exchange APIs; some exchanges refuse the build machine's country, which is reported, not fatal
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - run: node test/live-check.js
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm install --no-audit --no-fund
+      - run: npm test
+      - run: npm run dist
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Install, check the shortcut, start the app, uninstall
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist\Crypto-Volume-Universe-Setup-*.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          $exe = "$env:LOCALAPPDATA\Programs\crypto-volume-universe\Crypto Volume Universe.exe"
+          if (!(Test-Path $exe)) { $exe = (Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'Crypto Volume Universe.exe' | Select-Object -First 1).FullName }
+          if (!$exe) { throw 'app not installed' }
+          $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Crypto Volume Universe.lnk'
+          if (!(Test-Path $lnk)) { throw 'desktop shortcut missing' }
+          Start-Process $lnk
+          Start-Sleep -Seconds 40
+          if (!(Get-Process 'Crypto Volume Universe' -ErrorAction SilentlyContinue)) { throw 'app is not running' }
+          $db = "$env:APPDATA\Crypto Volume Universe\data\universe.db"
+          if (!(Test-Path $db)) { throw 'database was not created' }
+          Write-Host "INSTALLCHECK OK exe, shortcut, running, database"
+          Stop-Process -Name 'Crypto Volume Universe' -Force
+          Start-Sleep -Seconds 5
+          $un = Join-Path (Split-Path $exe) 'Uninstall Crypto Volume Universe.exe'
+          Start-Process $un -ArgumentList '/S' -Wait
+          Start-Sleep -Seconds 10
+          if (Test-Path $exe) { throw 'uninstall left the app behind' }
+          if (!(Test-Path $db)) { throw 'uninstall removed user data' }
+          Write-Host "INSTALLCHECK OK uninstall keeps data"
+      - uses: actions/upload-artifact@v4
+        with: { name: windows-app, path: dist/*.exe }
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0-build${{ github.run_number }}
+          name: Crypto Volume Universe 1.0.0 (build ${{ github.run_number }})
+          body: |
+            **Installer:** `Crypto-Volume-Universe-Setup-1.0.0.exe` (adds a desktop shortcut).
+            **Portable:** `Crypto-Volume-Universe-Portable-1.0.0.exe` (runs without installing).
+            Windows may warn about an unknown publisher: choose More info, then Run anyway.
+          files: dist/*.exe
+          make_latest: true
