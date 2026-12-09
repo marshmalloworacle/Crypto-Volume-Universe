@@ -44,8 +44,23 @@ async function check(a, market) {
   return out;
 }
 
+async function checkCoinInfo() {
+  const { SECTORS } = require('../src/engine/sectors');
+  const http = new Http(), out = { name: 'CoinGecko coin info', problems: [] };
+  try {
+    const list = await http.get(['https://api.coingecko.com'], '/api/v3/coins/categories/list');
+    const ids = new Set(list.map((c) => c.category_id));
+    out.missingCategoryIds = SECTORS.flatMap(([, w]) => w).filter((id) => !ids.has(id));
+    if (out.missingCategoryIds.length) out.problems.push('category ids not found: ' + out.missingCategoryIds.join(', '));
+    const rows = await http.get(['https://api.coingecko.com'], '/api/v3/coins/markets?vs_currency=usd&category=meme-token&per_page=5');
+    const r = rows[0];
+    out.sample = r && { id: r.id, symbol: r.symbol, name: r.name, cap: r.market_cap, hasImage: !!r.image };
+    if (!r || !r.symbol || !r.name || !r.image || !(r.market_cap > 0)) out.problems.push('unexpected markets format');
+  } catch (e) { out.problems.push(e.message); }
+  return out;
+}
 (async () => {
-  const jobs = [];
+  const jobs = [checkCoinInfo()];
   for (const a of Object.values(ADAPTERS)) for (const m of a.markets) jobs.push(check(a, m));
   const results = await Promise.all(jobs);
   for (const r of results) console.log(`LIVECHECK ${r.problems.length ? 'FAIL' : 'OK  '} ${JSON.stringify(r)}`);

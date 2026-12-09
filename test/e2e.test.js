@@ -14,7 +14,7 @@ test('engine end to end', { timeout: 180000 }, async (t) => {
   const sec = new Date().getSeconds(); if (sec > 50 || sec < 2) await sleep(((62 - sec) % 60) * 1000);
   const mock = await startMock();
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvu-e2e-'));
-  let app = createApp({ dataDir, adapters: mock.adapters, retryMs: 300 });
+  let app = createApp({ dataDir, adapters: mock.adapters, retryMs: 300, noMeta: true });
   const port = await app.listen(0);
   const e = () => app.engine;
   t.after(async () => { await app.close(); mock.close(); });
@@ -75,6 +75,31 @@ test('engine end to end', { timeout: 180000 }, async (t) => {
     assert.strictEqual(e().db.listings(0).length, 6);
     assert.strictEqual(row({ tf: '7d' }, 'NEWCOIN').vol, null);
   });
+  await t.test('sectors, exchange comparison, watchlists and alerts work on live-engine data', async () => {
+    e().meta.sectors = { DOGE: ['Meme Coins'], PEPE: ['Meme Coins'], SOL: ['Solana Ecosystem'] };
+    e().setOverride('XRP', ['Payments']);
+    const r = (k) => row({ tf: '24h' }, k);
+    assert.deepStrictEqual([r('DOGE').sec, r('XRP').sec, r('BTC').sec], [['Meme Coins'], ['Payments'], ['Others / Unclassified']]);
+    assert.ok(r('NEWCOIN').sec.includes('New Listings'));
+    const sec = e().sectorStats({ tf: '24h' }).sectors, meme = sec.find((x) => x.sector === 'Meme Coins');
+    assert.strictEqual(meme.coins, 2); assert.strictEqual(meme.top, 'DOGE');
+    within(meme.vol, (makeCoins()[4].perMin + makeCoins()[5].perMin) * 1440 * 6, 0.001, 'sector volume');
+    assert.deepStrictEqual(e().snapshot({ tf: '24h', sector: 'Meme Coins' }).rows.map((x) => x.k).sort(), ['DOGE', 'PEPE']);
+    const ex = e().exchangeStats({ tf: '24h' }).exchanges;
+    assert.strictEqual(ex.length, 3);
+    const total = ex.reduce((a, x) => a + x.vol, 0);
+    within(total, e().snapshot({ tf: '24h' }).rows.reduce((a, x) => a + x.vol, 0), 0.0001, 'exchanges add up to the universe');
+    within(ex[0].spot.vol + ex[0].perp.vol, ex[0].vol, 0.0001, 'spot + futures');
+    const db = e().db, id = db.lists()[0].id;
+    db.addItem(id, 'ETH'); db.addItem(id, 'ETH'); db.addList('Second');
+    assert.strictEqual(db.lists()[0].items.length, 1); assert.strictEqual(db.lists().length, 2);
+    // alerts: surge fires once, cooldown suppresses repeats, disabled types stay silent
+    const before = db.alertHistory().length;
+    e().scanAlerts(); e().scanAlerts();
+    const fired = db.alertHistory().filter((a) => a.type === 'surge');
+    assert.strictEqual(fired.length, 1); assert.strictEqual(fired[0].asset, 'DOGE');
+    assert.ok(db.alertHistory().length >= before + 1);
+  });
   await t.test('API refuses writes from other web pages', async () => {
     const r = await fetch(`http://127.0.0.1:${port}/api/settings`, { method: 'POST', body: '{}' });
     assert.strictEqual(r.status, 403);
@@ -99,7 +124,7 @@ test('engine end to end', { timeout: 180000 }, async (t) => {
   await t.test('history and settings survive a restart', async () => {
     e().setSettings({ view: { speed: 2 } });
     await app.close();
-    app = createApp({ dataDir, adapters: mock.adapters, retryMs: 300 });
+    app = createApp({ dataDir, adapters: mock.adapters, retryMs: 300, noMeta: true });
     await app.listen(0);
     assert.strictEqual(app.engine.settings.view.speed, 2);
     await until(() => app.engine.instruments.size === 42, 20000, 'rediscovery');

@@ -18,7 +18,7 @@ const api = async (path, body) => {
   return r.json();
 };
 
-const state = { view: 'universe', tf: '24h', market: 'all', exchange: 'all', search: '', rows: [], status: null, selected: null, chartTf: '1h', venueTf: '24h', sort: 'vol', dir: -1, settings: null, events: null, diag: null };
+const state = { sector: 'all', lastAlert: null, unread: 0, lists: [], list: null, view: 'universe', tf: '24h', market: 'all', exchange: 'all', search: '', rows: [], status: null, selected: null, chartTf: '1h', venueTf: '24h', sort: 'vol', dir: -1, settings: null, events: null, diag: null };
 
 let universe = null;
 try {
@@ -28,12 +28,17 @@ try {
       const t = $('#tip');
       t.hidden = !r;
       if (!r) return;
-      t.innerHTML = `<b>${esc(r.k)}</b> ${price(r.price)}<br>${state.tf} volume ${vol(r.vol)}<br>Buying ${side(r.buyPct)} · Relative ${times(r.rel)}`;
+      t.innerHTML = `<b>${esc(r.k)}</b>${r.name ? ' ' + esc(r.name) : ''} ${price(r.price)}<br>${state.tf} volume ${vol(r.vol)}<br>Buying ${side(r.buyPct)} · Relative ${times(r.rel)}`;
       t.style.left = Math.min(x + 14, $('#gl').clientWidth - 220) + 'px'; t.style.top = y + 14 + 'px';
     }
   });
 } catch (e) { $('#empty').textContent = '3D graphics could not start on this PC. The tables still work. ' + e.message; }
 
+const SECTOR_NAMES = ['Meme Coins', 'Artificial Intelligence', 'Solana Ecosystem', 'Ethereum Ecosystem', 'Bitcoin Ecosystem', 'DeFi', 'Layer 1', 'Layer 2', 'Gaming and Metaverse', 'RWA', 'DePIN', 'Infrastructure', 'Exchange Tokens', 'Payments', 'Privacy', 'New Listings', 'Others / Unclassified'];
+function fillSectors() {
+  const hidden = new Set(state.settings.hiddenSectors);
+  $('#sector').innerHTML = '<option value="all">All sectors</option>' + SECTOR_NAMES.filter((s) => !hidden.has(s)).map((s) => `<option ${s === state.sector ? 'selected' : ''}>${s}</option>`).join('');
+}
 const matches = (r) => !state.search || r.k.toUpperCase().includes(state.search);
 function visibleRows() {
   const v = state.settings.view;
@@ -42,7 +47,7 @@ function visibleRows() {
 
 async function refresh() {
   try {
-    const snap = await api(`snapshot?tf=${state.tf}&market=${state.market}&exchange=${state.exchange}`);
+    const snap = await api(`snapshot?tf=${state.tf}&market=${state.market}&exchange=${state.exchange}&sector=${encodeURIComponent(state.sector)}`);
     if (snap.tf !== state.tf) return;
     state.rows = snap.rows; state.status = snap.status;
     $('#updated').textContent = 'Updated ' + new Date(snap.ts).toLocaleTimeString();
@@ -72,6 +77,10 @@ function render() {
   else if (state.view === 'leaders') renderLeaders();
   else if (state.view === 'surge') renderSurge();
   else if (state.view === 'connect') renderConnect();
+  else if (state.view === 'sectors') renderSectors();
+  else if (state.view === 'exchanges') renderExchanges();
+  else if (state.view === 'watch') renderWatch();
+  else if (state.view === 'alerts') renderAlerts();
 }
 
 function renderUniverse() {
@@ -92,7 +101,7 @@ function renderUniverse() {
 }
 
 const table = (cols, rows, empty) => `<table><thead><tr>${cols.map((c) => `<th ${c.sort ? `data-sort="${c.sort}"` : ''} class="${c.sort === state.sort ? 'on' : ''}">${c.h}</th>`).join('')}</tr></thead><tbody>${rows.length ? rows.map((r) => `<tr data-key="${esc(r.k)}">${cols.map((c) => `<td>${c.f(r)}</td>`).join('')}</tr>`).join('') : `<tr><td colspan="${cols.length}" class="dim">${empty}</td></tr>`}</tbody></table>`;
-const coinCell = (r) => `<b>${esc(r.k)}</b>${r.isNew ? ' <span class="tag l1">new</span>' : ''}`;
+const coinCell = (r) => `<b>${esc(r.k)}</b>${r.name ? ` <span class="dim small">${esc(r.name)}</span>` : ''}${r.isNew ? ' <span class="tag l1">new</span>' : ''}`;
 
 function renderLeaders() {
   const key = state.sort;
@@ -151,6 +160,8 @@ function renderSettings() {
     <h3>Internet data</h3><div class="form">${pick('mode', 'Data mode', s.mode, [['smart', 'Smart (recommended)'], ['saver', 'Data saver'], ['full', 'Full: every coin live (heavy)']])}${num('liveMarkets', 'Smart mode: markets streamed live', s.liveMarkets, 10)}${num('dailyLimitMB', 'Daily limit in MB (0 = none)', s.dailyLimitMB, 100)}${check('pauseHidden', 'Save data while minimised', s.pauseHidden)}${check('secureDns', 'Backup secure DNS', s.secureDns)}</div>
     <h3>Universe</h3><div class="form">${pick('scale', 'Bubble size scaling', s.view.scale, [['sqrt', 'Square root'], ['log', 'Logarithmic']])}${num('speed', 'Animation speed (0 = still, 1 = normal)', s.view.speed, 0.25)}${pick('quality', '3D quality', s.view.quality, [['low', 'Performance mode'], ['medium', 'Medium'], ['high', 'High']])}${num('maxBubbles', 'Maximum bubbles', s.view.maxBubbles, 50)}${num('minVolume', 'Hide coins under this 24h volume ($)', s.view.minVolume, 100000)}${check('glow', 'Glow on surges and new listings', s.view.glow)}</div>
     <h3>Surge detection</h3><div class="form">${s.surge.levels.map((v, i) => num('lv' + i, `${LEVEL[i + 1]} from (× normal)`, v, 0.5)).join('')}${num('minUsd', 'Minimum hourly volume ($)', s.surge.minUsd, 50000)}</div>
+    <h3>Alerts</h3><div class="form">${check('al_on', 'Alerts switched on', s.alerts.enabled)}${pick('al_scope', 'Alert for', s.alerts.scope, [['all', 'All coins'], ['watchlist', 'Watchlist coins only']])}${check('al_surge', 'Volume surge alerts', s.alerts.types.surge)}${num('al_level', 'Surge alert from level (1-4)', s.alerts.surgeLevel)}${check('al_pressure', 'Extreme pressure alerts', s.alerts.types.pressure)}${num('al_high', 'Pressure alert at (% one side)', s.alerts.pressureHigh)}${num('al_pmin', 'Pressure alert minimum 15 min volume ($)', s.alerts.pressureMinUsd, 50000)}${check('al_listing', 'New listing alerts', s.alerts.types.listing)}${check('al_rank', 'Top volume ranking alerts', s.alerts.types.ranking)}${num('al_top', 'Ranking alert: top N by 24h volume', s.alerts.rankTop)}${num('al_cool', 'Cooldown per alert (minutes)', s.alerts.cooldownMin)}${check('al_desktop', 'Desktop notifications', s.alerts.desktop)}${check('al_sound', 'Sound', s.alerts.sound)}</div>
+    <h3>Sectors shown</h3><div class="form">${SECTOR_NAMES.map((n, i) => check('sh' + i, n, !s.hiddenSectors.includes(n))).join('')}</div>
     <h3>History</h3><div class="form">${num('retentionDays', 'Keep hourly history (days)', s.retentionDays)}</div>
     <p><button class="primary" id="save">Save settings</button> <span id="saved" class="up"></span></p>`;
   $('#save').onclick = async () => {
@@ -159,6 +170,8 @@ function renderSettings() {
       exchanges: Object.fromEntries(Object.keys(EX).map((e) => [e, c('ex_' + e)])), markets: { spot: c('mk_spot'), perp: c('mk_perp') },
       mode: v('mode'), liveMarkets: v('liveMarkets'), dailyLimitMB: v('dailyLimitMB'), secureDns: c('secureDns'), pauseHidden: c('pauseHidden'),
       surge: { levels: [0, 1, 2, 3].map((i) => v('lv' + i)), minUsd: v('minUsd') }, retentionDays: v('retentionDays'),
+      alerts: { enabled: c('al_on'), scope: v('al_scope'), surgeLevel: v('al_level'), pressureHigh: v('al_high'), pressureMinUsd: v('al_pmin'), rankTop: v('al_top'), cooldownMin: v('al_cool'), desktop: c('al_desktop'), sound: c('al_sound'), types: { surge: c('al_surge'), pressure: c('al_pressure'), listing: c('al_listing'), ranking: c('al_rank') } },
+      hiddenSectors: SECTOR_NAMES.filter((n, i) => !c('sh' + i)),
       view: { scale: v('scale'), speed: v('speed'), quality: v('quality'), maxBubbles: v('maxBubbles'), minVolume: v('minVolume'), glow: c('glow') }
     });
     renderSettings(); $('#saved').textContent = 'Saved';
@@ -166,6 +179,7 @@ function renderSettings() {
 }
 async function saveSettings(patch) {
   state.settings = await api('settings', patch);
+  fillSectors();
   $('#mode').value = state.settings.mode;
   if (universe) universe.setView(state.settings.view);
   refresh();
@@ -191,8 +205,10 @@ async function loadDetail() {
   const byMarket = (m) => { const l = d.venues.filter((v) => v.market === m && v.frames[vtf].vol != null); return l.length ? l.reduce((a, v) => a + v.frames[vtf].vol, 0) : null; };
   const scroll = $('#detail').scrollTop;
   $('#detail').innerHTML = `
-    <div class="head"><div class="avatar">${esc(key.slice(0, 2))}</div><div><h2>${esc(key)}</h2><div>${price(d.price)} ${pct(d.change)} <span class="dim">24h</span></div></div><button class="x" id="close">✕</button></div>
-    <p class="dim small">${d.venues.filter((v) => v.live).length} of ${d.venues.length} markets streaming live · as of ${new Date(d.ts).toLocaleTimeString()}<br>Market cap, full name and logo are not in this version.</p>
+    <div class="head">${d.info && d.info.img ? `<img class="logo" src="${esc(d.info.img)}" alt="" onerror="this.outerHTML='<div class=avatar>${esc(key.slice(0, 2))}</div>'">` : `<div class="avatar">${esc(key.slice(0, 2))}</div>`}<div><h2>${esc(key)}${d.info ? ` <span class="dim" style="font-size:13px;font-weight:400">${esc(d.info.name)}</span>` : ""}</h2><div>${price(d.price)} ${pct(d.change)} <span class="dim">24h</span></div></div><button class="x" id="close">✕</button></div>
+    <p class="dim small">Market cap ${d.info && d.info.cap ? money(d.info.cap) : "not available"}${d.info && d.info.rank ? ` (rank ${d.info.rank})` : ""} · ${d.venues.filter((v) => v.live).length} of ${d.venues.length} markets streaming live · as of ${new Date(d.ts).toLocaleTimeString()}</p>
+    <div class="chips" id="secs">${d.allSectors.map((s) => `<span class="chip ${d.sectors.includes(s) ? "on" : ""}" data-s="${esc(s)}">${esc(s)}</span>`).join("")}</div>
+    <p class="small dim">${d.overridden ? "Sectors set by you. " : "Sectors from CoinGecko categories. "}Click a sector to correct it. <button id="resetSec" ${d.overridden ? "" : "hidden"}>Undo my changes</button> <button id="addWatch">★ Add to watchlist</button></p>
     <div class="press"><i style="width:${day.buyPct || 0}%"></i><u style="width:${day.buyPct == null ? 0 : 100 - day.buyPct}%"></u></div>
     <p class="small">24h buying ${side(day.buyPct)} (${vol(day.buy)}) · selling ${day.buyPct == null ? NA : (100 - day.buyPct).toFixed(1) + '%'} (${vol(day.sell)})<br>Acceleration ${times(d.accel)} · Relative volume (1h) ${times(d.frames['1h'].rel)}${d.surge ? ` · <span class="tag l${d.surge.level}">${LEVEL[d.surge.level]} surge ${d.surge.rel.toFixed(1)}×</span>` : ''}</p>
     <h3>All timeframes</h3><table><thead><tr><th>Window</th><th>Volume</th><th>Change</th><th>Average</th><th>Buy</th><th>Sell</th><th>Buying</th></tr></thead><tbody>${tfs.map((t) => { const f = d.frames[t]; return `<tr title="${f.have} of ${f.of} markets; pressure covers ${(f.sideCoverage * 100).toFixed(0)}% of volume"><td>${t}${f.vol != null && f.have < f.of ? ' <span class="dim">*</span>' : ''}</td><td>${vol(f.vol)}</td><td>${pct(f.change)}</td><td>${vol(f.avg)}</td><td>${vol(f.buy)}</td><td>${vol(f.sell)}</td><td>${side(f.buyPct)}</td></tr>`; }).join('')}</tbody></table>
@@ -203,6 +219,12 @@ async function loadDetail() {
     <table><thead><tr><th>Market</th><th>Volume</th><th>Share</th><th></th><th>Buying</th><th>Selling</th></tr></thead><tbody>${d.venues.map((v) => { const f = v.frames[vtf], sh = f.vol != null && total ? (f.vol / total) * 100 : null; return `<tr title="${esc(v.symbol)}"><td>${EX[v.exchange]} ${MK[v.market]} <span class="dim small">${v.quote}</span> ${v.live ? '<i class="dot live" style="display:inline-block"></i>' : ''}</td><td>${vol(f.vol)}</td><td>${sh == null ? NA : sh.toFixed(1) + '%'}</td><td><div class="bar"><i style="width:${sh || 0}%"></i></div></td><td>${side(f.buyPct)}</td><td>${f.buyPct == null ? NA : (100 - f.buyPct).toFixed(1) + '%'}</td></tr>`; }).join('')}</tbody></table>`;
   $('#detail').scrollTop = scroll;
   $('#close').onclick = closeCoin;
+  for (const c of $('#secs').children) c.onclick = async () => {
+    const on = new Set([...$('#secs').querySelectorAll('.on')].map((x) => x.dataset.s)); on.has(c.dataset.s) ? on.delete(c.dataset.s) : on.add(c.dataset.s);
+    await api('sector', { asset: key, sectors: [...on].filter((s) => s !== 'New Listings' && s !== 'Others / Unclassified') }); loadDetail();
+  };
+  $('#resetSec').onclick = async () => { await api('sector', { asset: key, sectors: null }); loadDetail(); };
+  $('#addWatch').onclick = async () => { await ensureLists(); state.lists = await api('watch', { action: 'add', list: state.list, asset: key }); $('#addWatch').textContent = '★ Added'; };
   for (const b of $('#ctf').children) b.onclick = () => { state.chartTf = b.textContent; loadDetail(); };
   for (const b of $('#vtf').children) b.onclick = () => { state.venueTf = b.textContent; loadDetail(); };
   drawChart(d.charts[state.chartTf]);
@@ -230,6 +252,84 @@ function drawChart(bars) {
   $('#chartNote').textContent = `One bar = ${state.chartTf} (completed periods). ${known.length} of ${bars.length} bars have data. Faded bars are missing some markets; green/red shows the buy/sell split where known.`;
 }
 
+// ---------------------------------------------------------------- sectors, exchanges, watchlists, alerts
+async function renderSectors() {
+  let s;
+  try { s = await api(`sectors?tf=${state.tf}&market=${state.market}&exchange=${state.exchange}`); } catch { return; }
+  const hidden = new Set(state.settings.hiddenSectors);
+  $('#view-sectors').innerHTML = `<h2>Sector universes · ${state.tf}</h2><p class="dim">Each sector is its own bubble universe: click a card to open it. A coin can belong to several sectors, so shares add up to more than 100%. Sectors come from CoinGecko categories (refreshed daily) plus your corrections.</p><div class="cards">${s.sectors.filter((x) => !hidden.has(x.sector)).sort((a, b) => (b.vol || 0) - (a.vol || 0)).map((x) => `<div class="card" data-sector="${esc(x.sector)}"><h4>${esc(x.sector)} ${x.surging ? `<span class="tag l3">${x.surging} surging</span>` : ''}</h4>
+    <div class="row"><span>Volume</span><b>${vol(x.vol)}</b></div><div class="row"><span>Share of tracked volume</span><b>${x.share == null ? '—' : x.share.toFixed(1) + '%'}</b></div><div class="row"><span>Change vs previous</span><b>${pct(x.change)}</b></div>
+    <div class="row"><span>Active coins</span><b>${x.active} of ${x.coins}</b></div><div class="row"><span>Highest volume</span><b>${x.top ? esc(x.top) : '—'}</b></div><div class="row"><span>Strongest acceleration</span><b>${x.fast ? `${esc(x.fast.k)} ${x.fast.accel.toFixed(1)}×` : '—'}</b></div>
+    <div class="press" style="margin-top:8px"><i style="width:${x.buyPct || 0}%"></i><u style="width:${x.buyPct == null ? 0 : 100 - x.buyPct}%"></u></div><div class="row"><span>Buying ${x.buyPct == null ? '—' : x.buyPct.toFixed(1) + '%'}</span><span>Selling ${x.buyPct == null ? '—' : (100 - x.buyPct).toFixed(1) + '%'}</span></div></div>`).join('')}</div>
+    <p class="dim small">${s.status.coinInfo.coins ? `Coin info updated ${new Date(s.status.coinInfo.at).toLocaleString()}.` : 'Sector data is still downloading: until then most coins show as Others.'}${s.status.coinInfo.error ? ' Last problem: ' + esc(s.status.coinInfo.error) : ''}</p>`;
+}
+async function renderExchanges() {
+  let s;
+  try { s = await api(`exchanges?tf=${state.tf}`); } catch { return; }
+  $('#view-exchanges').innerHTML = `<h2>Exchange comparison · ${state.tf}</h2><p class="dim">Each market counted once. Spot and futures are separate measurements; shares compare total quote-currency turnover. Pressure is buyer vs seller initiated where the exchange gives trade side.</p>
+  <div class="cards">${s.exchanges.map((x) => `<div class="card" style="cursor:default"><h4>${x.name} ${x.enabled ? '' : '<span class="tag">off</span>'}</h4>
+    <div class="row"><span>Volume</span><b>${vol(x.vol)}</b></div><div class="row"><span>Share of the three</span><b>${x.share == null ? '—' : x.share.toFixed(1) + '%'}</b></div>
+    <div class="row"><span>Spot</span><b>${vol(x.spot.vol)} · ${x.spot.coins} markets</b></div><div class="row"><span>Futures</span><b>${vol(x.perp.vol)} · ${x.perp.coins} markets</b></div>
+    <div class="row"><span>Coins streaming live</span><b>${x.spot.live + x.perp.live}</b></div><div class="row"><span>Buying / selling</span><b>${x.buyPct == null ? '—' : `${x.buyPct.toFixed(1)}% / ${(100 - x.buyPct).toFixed(1)}%`}</b></div>
+    <div class="press" style="margin:8px 0"><i style="width:${x.buyPct || 0}%"></i><u style="width:${x.buyPct == null ? 0 : 100 - x.buyPct}%"></u></div>
+    <div class="row"><span>Busiest coins</span><b>${x.leaders.map((l) => esc(l.k)).join(', ') || '—'}</b></div></div>`).join('')}</div>
+  <h3>Share of total volume</h3>${s.exchanges.map((x) => `<div class="row" style="display:grid;grid-template-columns:90px 1fr 60px;gap:10px;align-items:center;margin:5px 0"><span>${x.name}</span><div class="bar"><i style="width:${x.share || 0}%"></i></div><span>${x.share == null ? '—' : x.share.toFixed(1) + '%'}</span></div>`).join('')}
+  <p class="dim small">${s.exchanges.some((x) => x.vol != null && x.have < x.of) ? 'Some markets have no data for this window yet (short windows need live streaming), so totals for short timeframes cover streamed markets only.' : ''} Open any coin to see its own exchange breakdown.</p>`;
+}
+async function ensureLists() { if (!state.lists.length) state.lists = await api('watch'); if (!state.lists.find((l) => l.id === state.list)) state.list = state.lists[0].id; }
+async function renderWatch() {
+  await ensureLists();
+  const L = state.lists, cur = L.find((l) => l.id === state.list), byKey = new Map(state.rows.map((r) => [r.k, r]));
+  $('#view-watch').innerHTML = `<h2>Watchlists</h2><div class="seg" id="lists">${L.map((l) => `<button data-id="${l.id}" class="${l.id === state.list ? 'on' : ''}">${esc(l.name)} (${l.items.length})</button>`).join('')}</div>
+   <p><button id="newList">New list</button> <button id="renList">Rename</button> <button id="delList">Delete list</button> &nbsp; <input id="addAsset" placeholder="Add coin, e.g. SOL" style="width:160px"> <button id="addBtn" class="primary">Add</button></p>
+   <p class="dim small">Live figures follow the timeframe at the top (${state.tf}). The alerts switch decides whether alerts are sent for that coin; with “Alerts for watchlist only” (Settings) only those coins alert. Open a coin and click “Add to watchlist” as well.</p>` + table([
+    { h: 'Coin', f: coinCell }, { h: 'Price', f: (r) => price(r.price) }, { h: `${state.tf} volume`, f: (r) => vol(r.vol) }, { h: 'Relative', f: (r) => times(r.rel) }, { h: 'Acceleration', f: (r) => times(r.accel) },
+    { h: 'Buying', f: (r) => side(r.buyPct) }, { h: 'Surge', f: (r) => (r.surge ? `<span class="tag l${r.surge.level}">${LEVEL[r.surge.level]}</span>` : '') },
+    { h: 'Alerts', f: (r) => `<input type="checkbox" data-alert="${esc(r.k)}" ${r.alertsOn ? 'checked' : ''}>` }, { h: '', f: (r) => `<button data-rm="${esc(r.k)}">Remove</button>` }
+  ], cur.items.map((i) => ({ ...(byKey.get(i.asset) || { k: i.asset, s: i.asset, price: null, vol: null }), alertsOn: i.alerts })), 'Empty. Add a coin above or from its panel.');
+  const act = async (body) => { state.lists = await api('watch', body); renderWatch(); };
+  for (const b of $('#lists').children) b.onclick = () => { state.list = Number(b.dataset.id); renderWatch(); };
+  $('#newList').onclick = () => { const n = prompt('Name of the new list'); if (n) act({ action: 'addList', name: n }); };
+  $('#renList').onclick = () => { const n = prompt('New name', cur.name); if (n) act({ action: 'renameList', list: cur.id, name: n }); };
+  $('#delList').onclick = () => { if (confirm(`Delete “${cur.name}”?`)) act({ action: 'removeList', list: cur.id }); };
+  const add = () => { const v = $('#addAsset').value.trim().toUpperCase(); const r = state.rows.find((x) => x.k === v || x.s === v); if (!r) return alert('No tracked coin with that symbol.'); act({ action: 'add', list: cur.id, asset: r.k }); };
+  $('#addBtn').onclick = add; $('#addAsset').onkeydown = (e) => e.key === 'Enter' && add();
+  for (const c of $('#view-watch').querySelectorAll('[data-alert]')) c.onclick = (e) => { e.stopPropagation(); act({ action: 'alerts', list: cur.id, asset: c.dataset.alert, on: c.checked }); };
+  for (const b of $('#view-watch').querySelectorAll('[data-rm]')) b.onclick = (e) => { e.stopPropagation(); act({ action: 'remove', list: cur.id, asset: b.dataset.rm }); };
+}
+const ICON = { surge: '⚡', pressure: '⇅', listing: '✦', ranking: '▲' };
+async function renderAlerts() {
+  state.unread = 0; $('#alertCount').textContent = '';
+  let list = []; try { list = await api('alerts'); } catch { /* keep empty */ }
+  $('#view-alerts').innerHTML = `<h2>Alerts</h2><p class="dim">Alerts only run while the app is open. Click one to open the coin. Switch types, thresholds, sound and cooldown in Settings. <button id="clearAlerts">Clear history</button></p>` + table([
+    { h: 'Time', f: (a) => new Date(a.ts).toLocaleString() }, { h: 'Type', f: (a) => `${ICON[a.type]} ${a.type}` }, { h: 'Alert', f: (a) => `<b>${esc(a.title)}</b>` }, { h: 'Detail', f: (a) => esc(a.detail) }
+  ], list.map((a) => ({ ...a, k: a.asset })), 'No alerts yet.');
+  $('#clearAlerts').onclick = async () => { await api('alerts/clear', {}); renderAlerts(); };
+}
+function beep() { try { const c = new AudioContext(), o = c.createOscillator(), g = c.createGain(); o.connect(g); g.connect(c.destination); o.frequency.value = 880; g.gain.setValueAtTime(0.15, c.currentTime); g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + 0.4); o.start(); o.stop(c.currentTime + 0.4); } catch { /* no audio */ } }
+function toast(a) {
+  const el = document.createElement('div'); el.className = 'toast'; el.innerHTML = `<b>${ICON[a.type]} ${esc(a.title)}</b><span>${esc(a.detail)}</span>`;
+  el.onclick = () => { el.remove(); const r = state.rows.find((x) => x.k === a.asset || x.s === a.asset); if (r) openCoin(r.k); };
+  $('#toasts').prepend(el); setTimeout(() => el.remove(), 12000);
+  while ($('#toasts').children.length > 4) $('#toasts').lastChild.remove();
+}
+async function pollAlerts() {
+  try {
+    if (state.lastAlert == null) { const h = await api('alerts'); state.lastAlert = h.length ? h[0].id : 0; return; }
+    const fresh = await api('alerts?since=' + state.lastAlert);
+    const cfg = state.settings.alerts;
+    for (const a of fresh) {
+      state.lastAlert = a.id; toast(a);
+      if (cfg.desktop && 'Notification' in window && Notification.permission === 'granted') { const n = new Notification(a.title, { body: a.detail, silent: !cfg.sound }); n.onclick = () => { window.focus(); const r = state.rows.find((x) => x.k === a.asset || x.s === a.asset); if (r) openCoin(r.k); }; }
+      if (cfg.sound) beep();
+    }
+    if (fresh.length && state.view !== 'alerts') { state.unread += fresh.length; $('#alertCount').textContent = state.unread; }
+    else if (fresh.length) renderAlerts();
+  } catch { /* try again next time */ }
+}
+setInterval(pollAlerts, 5000);
+if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+
 // ---------------------------------------------------------------- wiring
 for (const b of document.querySelectorAll('nav [data-view]')) b.onclick = async () => {
   state.view = b.dataset.view;
@@ -237,6 +337,7 @@ for (const b of document.querySelectorAll('nav [data-view]')) b.onclick = async 
   for (const v of document.querySelectorAll('.view')) v.classList.toggle('on', v.id === 'view-' + state.view);
   if (state.view === 'surge' || state.view === 'connect') { try { state.events = await api('events'); } catch { /* keep old */ } }
   if (state.view === 'settings') renderSettings();
+  if (state.view === 'alerts') state.unread = 0;
   if (state.status) header();
   render();
 };
@@ -244,6 +345,7 @@ $('#collapse').onclick = () => document.body.classList.toggle('slim');
 for (const b of $('#tf').children) b.onclick = () => { state.tf = b.textContent; for (const x of $('#tf').children) x.classList.toggle('on', x === b); refresh(); };
 $('#market').onchange = (e) => { state.market = e.target.value; refresh(); };
 $('#exchange').onchange = (e) => { state.exchange = e.target.value; refresh(); };
+$('#sector').onchange = (e) => { state.sector = e.target.value; refresh(); };
 $('#mode').onchange = (e) => saveSettings({ mode: e.target.value });
 $('#search').oninput = (e) => { state.search = e.target.value.trim().toUpperCase(); render(); };
 $('#search').onkeydown = (e) => { if (e.key === 'Enter') { const r = state.rows.find((x) => x.s === state.search) || state.rows.find(matches); if (r) openCoin(r.k); } };
@@ -255,12 +357,15 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.se
 document.addEventListener('click', (e) => {
   const th = e.target.closest('th[data-sort]');
   if (th) { if (state.sort === th.dataset.sort) state.dir *= -1; else { state.sort = th.dataset.sort; state.dir = -1; } render(); return; }
+  const card = e.target.closest('[data-sector]');
+  if (card) { state.sector = card.dataset.sector; $('#sector').value = state.sector; document.querySelector('nav [data-view=universe]').click(); refresh(); return; }
   const tr = e.target.closest('tr[data-key]');
   if (tr) openCoin(tr.dataset.key);
 });
 
 (async () => {
   state.settings = await api('settings');
+  fillSectors();
   $('#mode').value = state.settings.mode;
   if (universe) universe.setView(state.settings.view);
   for (;;) { await refresh(); await new Promise((r) => setTimeout(r, state.rows.length ? 2500 : 1000)); }

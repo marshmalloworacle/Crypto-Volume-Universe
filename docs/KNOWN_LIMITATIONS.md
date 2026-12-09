@@ -1,5 +1,7 @@
-# Known limitations (1.0.0)
-- Not yet included (planned for release 2): sector universes, exchange comparison screen, watchlists, alerts and notifications, market cap, coin names and logos.
+# Known limitations (1.1.0)
+- Sectors, names, logos and market cap come from CoinGecko's free API (about 35 requests a day, roughly 3-5 MB). If it is blocked or rate limited, coins show as Others and without names until it works; volume figures are unaffected. Tickers shared by different coins map to the highest market cap coin.
+- Alerts and recording only run while the app is open. Pressure alerts need trade-side data, so they only cover streamed coins.
+- Not yet included: theme choice, selectable timeframes, per-coin custom alert thresholds.
 - Bybit and OKX history has no buy/sell split. Their pressure builds up while the app runs, so 24h and 7d pressure mostly reflects Binance at first. Hover a timeframe row to see coverage.
 - In Smart and Saver modes, short timeframes, pressure and surge detection cover only streamed markets.
 - The app only records while it is open.

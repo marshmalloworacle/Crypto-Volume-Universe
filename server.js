@@ -6,9 +6,9 @@ const { Engine } = require('./src/engine/engine');
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png' };
 
-function createApp({ dataDir, fetchFn, adapters, log = () => {}, retryMs } = {}) {
+function createApp({ dataDir, fetchFn, adapters, log = () => {}, retryMs, noMeta } = {}) {
   const db = new Db(path.join(dataDir, 'data', 'universe.db'));
-  const engine = new Engine({ db, fetchFn, adapters, log, retryMs });
+  const engine = new Engine({ db, fetchFn, adapters, log, retryMs, noMeta });
   const three = path.dirname(require.resolve('three'));
   const send = (res, code, body, type = 'application/json') => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(type === 'application/json' ? JSON.stringify(body) : body); };
   const body = (req) => new Promise((resolve, reject) => { let b = ''; req.on('data', (c) => { b += c; if (b.length > 65536) req.destroy(); }); req.on('end', () => { try { resolve(b ? JSON.parse(b) : {}); } catch (e) { reject(e); } }); });
@@ -24,9 +24,25 @@ function createApp({ dataDir, fetchFn, adapters, log = () => {}, retryMs } = {})
           const b = await body(req);
           if (p === '/api/settings') return send(res, 200, engine.setSettings(b));
           if (p === '/api/visibility') { engine.setVisible(b.visible !== false); return send(res, 200, { ok: true }); }
+          if (p === '/api/watch') {
+            const id = Number(b.list), asset = String(b.asset || '');
+            if (b.action === 'addList') db.addList(String(b.name || 'New list'));
+            else if (b.action === 'renameList') db.renameList(id, String(b.name || ''));
+            else if (b.action === 'removeList') db.removeList(id);
+            else if (b.action === 'add') db.addItem(id, asset);
+            else if (b.action === 'remove') db.removeItem(id, asset);
+            else if (b.action === 'alerts') db.setItemAlerts(id, asset, !!b.on);
+            return send(res, 200, db.lists());
+          }
+          if (p === '/api/sector') { engine.setOverride(String(b.asset), Array.isArray(b.sectors) ? b.sectors.map(String).slice(0, 20) : null); return send(res, 200, { ok: true }); }
+          if (p === '/api/alerts/clear') { db.clearAlerts(); return send(res, 200, { ok: true }); }
           if (p === '/api/focus') return send(res, 200, { ok: engine.focus(String(b.key)) });
           if (p === '/api/diagnose') return send(res, 200, await engine.diagnose());
         }
+        if (p === '/api/watch') return send(res, 200, db.lists());
+        if (p === '/api/alerts') return send(res, 200, q.since != null ? db.alertsSince(Number(q.since) || 0) : db.alertHistory());
+        if (p === '/api/sectors') return send(res, 200, engine.sectorStats(q));
+        if (p === '/api/exchanges') return send(res, 200, engine.exchangeStats(q));
         if (p === '/api/snapshot') return send(res, 200, engine.snapshot(q));
         if (p === '/api/detail') { const d = engine.detail(q.key); return d ? send(res, 200, d) : send(res, 404, { error: 'unknown asset' }); }
         if (p === '/api/settings') return send(res, 200, engine.settings);

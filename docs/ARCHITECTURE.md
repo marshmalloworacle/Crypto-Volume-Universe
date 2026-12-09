@@ -13,6 +13,8 @@ Electron window (`main.js`) + a background utility process (`host.js`) running t
 | Asset identity | `assets.js` |
 | SQLite, migrations, retention | `db.js` |
 | Settings | `config.js` |
+| Sectors, coin info (CoinGecko) | `sectors.js`, `meta.js` |
+| Alert rules | `alerts.js` |
 
 Add an exchange by writing an adapter with the same members and listing it in `ADAPTERS`.
 Interface: `renderer/universe.js` (Three.js, instanced rendering) and `renderer/app.js`.

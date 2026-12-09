@@ -62,11 +62,11 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0-build${{ github.run_number }}
-          name: Crypto Volume Universe 1.0.0 (build ${{ github.run_number }})
+          tag_name: v1.1.0-build${{ github.run_number }}
+          name: Crypto Volume Universe 1.1.0 (build ${{ github.run_number }})
           body: |
-            **Installer:** `Crypto-Volume-Universe-Setup-1.0.0.exe` (adds a desktop shortcut).
-            **Portable:** `Crypto-Volume-Universe-Portable-1.0.0.exe` (runs without installing).
+            **Installer:** `Crypto-Volume-Universe-Setup-1.1.0.exe` (adds a desktop shortcut).
+            **Portable:** `Crypto-Volume-Universe-Portable-1.1.0.exe` (runs without installing).
             Windows may warn about an unknown publisher: choose More info, then Run anyway.
           files: dist/*.exe
           make_latest: true

@@ -4,8 +4,8 @@ A Windows app that shows crypto trading **volume** from Binance, Bybit and OKX (
 
 ## Install
 Open **Releases** on this repository and download one file:
-- `Crypto-Volume-Universe-Setup-1.0.0.exe`: installs with a desktop shortcut and uninstaller.
-- `Crypto-Volume-Universe-Portable-1.0.0.exe`: runs without installing.
+- `Crypto-Volume-Universe-Setup-1.1.0.exe`: installs with a desktop shortcut and uninstaller.
+- `Crypto-Volume-Universe-Portable-1.1.0.exe`: runs without installing.
 
 The app is not code-signed, so Windows may show "Windows protected your PC". Choose **More info > Run anyway**.
 
@@ -17,6 +17,9 @@ The app is not code-signed, so Windows may show "Windows protected your PC". Cho
 - **Bubble size** = volume for the chosen timeframe. **Colour** = buyer vs seller initiated volume (green, red, grey for balanced or unknown). A **pulse and halo** = volume surge. Blue = new listing.
 - Drag to rotate, right-drag or Shift-drag to move, scroll to zoom, click a bubble for details, Esc to close.
 - A tiny dim bubble on 1m to 1h means that coin is not being streamed right now. Click it, or search it, to start.
+
+## Screens
+Universe, Sectors (one universe per sector), Volume leaders, Volume surge, Exchanges, Watchlists, Alerts, Connection & data, Settings. Coin names, logos, market cap and sectors come from CoinGecko (free, about 4 MB a day) and are optional.
 
 ## Internet data
 | Mode | Live feed | Everything else |

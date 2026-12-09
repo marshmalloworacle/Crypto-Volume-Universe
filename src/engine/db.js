@@ -11,7 +11,13 @@ const MIGRATIONS = [
    CREATE TABLE surges (ts INTEGER, asset TEXT, win TEXT, rel REAL, vol REAL, buy_pct REAL, change REAL);
    CREATE INDEX surges_ts ON surges(ts);
    CREATE TABLE listings (ts INTEGER, id TEXT, exchange TEXT, market TEXT, symbol TEXT);`,
-  `CREATE TABLE usage (day TEXT PRIMARY KEY, bytes INTEGER NOT NULL);`
+  `CREATE TABLE usage (day TEXT PRIMARY KEY, bytes INTEGER NOT NULL);`,
+  `CREATE TABLE watchlists (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE);
+   CREATE TABLE watch_items (list_id INTEGER NOT NULL REFERENCES watchlists(id) ON DELETE CASCADE, asset TEXT NOT NULL, alerts INTEGER NOT NULL DEFAULT 1, added INTEGER, PRIMARY KEY (list_id, asset)) WITHOUT ROWID;
+   CREATE TABLE alerts (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, type TEXT, asset TEXT, title TEXT, detail TEXT);
+   CREATE INDEX alerts_ts ON alerts(ts);
+   CREATE TABLE sector_overrides (asset TEXT PRIMARY KEY, sectors TEXT NOT NULL);
+   INSERT INTO watchlists (name) VALUES ('Watchlist');`
 ];
 
 class Db {
@@ -49,8 +55,27 @@ class Db {
   usageHistory() { return this.q('SELECT * FROM usage ORDER BY day DESC LIMIT 30').all(); }
   prune(retentionDays, now = Date.now()) {
     this.q('DELETE FROM hourly WHERE hour<?').run(Math.floor(now / 3600000) - Math.max(8, retentionDays) * 24);
+    this.q('DELETE FROM alerts WHERE ts<?').run(now - Math.max(8, retentionDays) * 86400000);
     this.q('DELETE FROM surges WHERE ts<?').run(now - Math.max(8, retentionDays) * 86400000);
   }
+  // ---- watchlists
+  lists() {
+    return this.q('SELECT id, name FROM watchlists ORDER BY id').all().map((l) => ({ ...l, items: this.q('SELECT asset, alerts, added FROM watch_items WHERE list_id=? ORDER BY added').all(l.id).map((i) => ({ asset: i.asset, alerts: !!i.alerts, added: i.added })) }));
+  }
+  addList(name) { this.q('INSERT OR IGNORE INTO watchlists (name) VALUES (?)').run(String(name).slice(0, 40)); }
+  renameList(id, name) { this.q('UPDATE watchlists SET name=? WHERE id=?').run(String(name).slice(0, 40), id); }
+  removeList(id) { this.db.exec('PRAGMA foreign_keys=ON'); this.q('DELETE FROM watchlists WHERE id=?').run(id); if (!this.q('SELECT 1 FROM watchlists').get()) this.addList('Watchlist'); }
+  addItem(id, asset, now = Date.now()) { this.q('INSERT OR IGNORE INTO watch_items VALUES (?,?,1,?)').run(id, asset, now); }
+  removeItem(id, asset) { this.q('DELETE FROM watch_items WHERE list_id=? AND asset=?').run(id, asset); }
+  setItemAlerts(id, asset, on) { this.q('UPDATE watch_items SET alerts=? WHERE list_id=? AND asset=?').run(on ? 1 : 0, id, asset); }
+  watchedAlertAssets() { return new Set(this.q('SELECT asset FROM watch_items WHERE alerts=1').all().map((r) => r.asset)); }
+  // ---- alerts and sector corrections
+  addAlert(a) { this.q('INSERT INTO alerts (ts,type,asset,title,detail) VALUES (?,?,?,?,?)').run(a.ts, a.type, a.asset, a.title, a.detail); }
+  alertsSince(id) { return this.q('SELECT * FROM alerts WHERE id>? ORDER BY id LIMIT 100').all(id); }
+  alertHistory(limit = 200) { return this.q('SELECT * FROM alerts ORDER BY id DESC LIMIT ?').all(limit); }
+  clearAlerts() { this.q('DELETE FROM alerts').run(); }
+  overrides() { return Object.fromEntries(this.q('SELECT asset, sectors FROM sector_overrides').all().map((r) => [r.asset, JSON.parse(r.sectors)])); }
+  setOverride(asset, sectors) { if (sectors) this.q('INSERT INTO sector_overrides VALUES (?,?) ON CONFLICT(asset) DO UPDATE SET sectors=excluded.sectors').run(asset, JSON.stringify(sectors)); else this.q('DELETE FROM sector_overrides WHERE asset=?').run(asset); }
   close() { this.db.close(); }
 }
 module.exports = { Db, MIGRATIONS };

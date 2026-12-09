@@ -143,3 +143,52 @@ test('backup hostname is used when the first one is down', async () => {
   await h.get(['https://one.test', 'https://two.test'], '/x'); await h.get(['https://one.test', 'https://two.test'], '/x');
   assert.deepStrictEqual(seen, ['https://one.test/x', 'https://two.test/x', 'https://two.test/x']);
 });
+
+const { Alerts } = require('../src/engine/alerts');
+const { build } = require('../src/engine/meta');
+const { sectorsOf } = require('../src/engine/sectors');
+test('alerts: pressure, listing, ranking, cooldown, scope and switches', () => {
+  let t = 1e12; const stored = [], db = { addAlert: (a) => stored.push(a) };
+  const a = new Alerts({ db, now: () => t });
+  const cfg = sanitise({}).alerts;
+  const row = (k, buyPct, vol = 1e6, cov = 0.9) => ({ k, surge: null, p15: { buyPct, vol, cov } });
+  const run = (o) => a.evaluate({ cfg, watch: new Set(), newListings: [], rankNow: [], rows: [], ...o });
+  run({ rows: [row('A', 90), row('B', 50), row('C', 10), row('D', 90, 1000), row('E', 90, 1e6, 0.2)] });
+  assert.deepStrictEqual(stored.map((x) => x.title), ['A: strong buying', 'C: strong selling']);
+  t += 60000; run({ rows: [row('A', 90)] });
+  assert.strictEqual(stored.length, 2, 'cooldown suppresses the repeat');
+  t += 31 * 60000; run({ rows: [row('A', 90)] });
+  assert.strictEqual(stored.length, 3);
+  run({ rankNow: ['X', 'Y'], cfg: { ...cfg, rankTop: 3 } });
+  run({ rankNow: ['Z', 'X', 'Y'], cfg: { ...cfg, rankTop: 3 } });
+  assert.ok(stored.some((x) => x.title === 'Z entered the top 3'));
+  run({ newListings: [{ id: 'old', symbol: 'OLD', ts: 1, exchange: 'okx', market: 'spot' }, { id: 'n', symbol: 'NEW', ts: t, exchange: 'okx', market: 'spot' }] });
+  assert.deepStrictEqual(stored.filter((x) => x.type === 'listing').map((x) => x.asset), ['NEW']);
+  const n = stored.length;
+  run({ rows: [row('Q', 99)], cfg: { ...cfg, scope: 'watchlist' } }); assert.strictEqual(stored.length, n);
+  run({ rows: [row('Q', 99)], cfg: { ...cfg, scope: 'watchlist' }, watch: new Set(['Q']) }); assert.strictEqual(stored.length, n + 1);
+  run({ rows: [row('R', 99)], cfg: { ...cfg, types: { ...cfg.types, pressure: false } } }); assert.strictEqual(stored.length, n + 1);
+  run({ rows: [row('S', 99)], cfg: { ...cfg, enabled: false } }); assert.strictEqual(stored.length, n + 1);
+});
+test('sector mapping: from category data, never the ticker; clashes and corrections handled', () => {
+  const top = [{ id: 'dogecoin', symbol: 'doge', name: 'Dogecoin', market_cap: 5 }, { id: 'real-sol', symbol: 'sol', name: 'Solana', market_cap: 9 }];
+  const cats = [['Meme Coins', [{ id: 'dogecoin', symbol: 'doge' }, { id: 'tiny-meme', symbol: 'tiny' }, { id: 'fake-sol', symbol: 'sol' }]], ['Layer 1', [{ id: 'real-sol', symbol: 'sol' }]]];
+  const m = build(top, cats);
+  assert.deepStrictEqual(m.sectors, { DOGE: ['Meme Coins'], TINY: ['Meme Coins'], SOL: ['Layer 1'] });
+  assert.deepStrictEqual(sectorsOf('DOGE', m.sectors, {}, false), ['Meme Coins']);
+  assert.deepStrictEqual(sectorsOf('PEPE', {}, {}, false), ['Others / Unclassified'], 'a meme-looking ticker alone is not classified');
+  assert.deepStrictEqual(sectorsOf('DOGE', m.sectors, { DOGE: ['Payments'] }, true), ['Payments', 'New Listings']);
+});
+test('watchlists persist and survive migration from release 1 data', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cvu-')), file = path.join(dir, 'w.db');
+  const { DatabaseSync } = require('node:sqlite');
+  const old = new DatabaseSync(file); old.exec(MIGRATIONS[0] + MIGRATIONS[1]); old.exec('PRAGMA user_version=2'); old.close();
+  let db = new Db(file); const id = db.lists()[0].id;
+  db.addItem(id, 'BTC'); db.setItemAlerts(id, 'BTC', false); db.addList('Mine'); db.setOverride('X', ['Privacy']); db.close();
+  db = new Db(file);
+  assert.deepStrictEqual(db.lists().map((l) => [l.name, l.items.length]), [['Watchlist', 1], ['Mine', 0]]);
+  assert.strictEqual(db.lists()[0].items[0].alerts, false);
+  assert.deepStrictEqual(db.overrides(), { X: ['Privacy'] });
+  db.removeList(db.lists()[1].id); assert.strictEqual(db.lists().length, 1);
+  db.close();
+});

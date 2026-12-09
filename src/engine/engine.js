@@ -7,6 +7,9 @@ const { Http, classify, MESSAGES } = require('./net/http');
 const { SocketPool } = require('./net/socket');
 const { resolveName } = require('./net/doh');
 const WebSocket = require('ws');
+const { Meta } = require('./meta');
+const { Alerts } = require('./alerts');
+const { sectorsOf, NAMES } = require('./sectors');
 
 const ADAPTERS = { binance: require('./exchanges/binance'), bybit: require('./exchanges/bybit'), okx: require('./exchanges/okx') };
 const TICKER_EVERY = { full: 60000, smart: 120000, saver: 300000 };
@@ -14,12 +17,14 @@ const PING = { binance: { spot: '/api/v3/ping', perp: '/fapi/v1/ping' }, bybit: 
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
 class Engine {
-  constructor({ db, adapters = ADAPTERS, fetchFn, log = () => {}, now = () => Date.now(), retryMs } = {}) {
+  constructor({ db, adapters = ADAPTERS, fetchFn, log = () => {}, now = () => Date.now(), retryMs, noMeta = false } = {}) {
     this.db = db; this.adapters = adapters; this.log = log; this.now = now; this.retryMs = retryMs;
     this.settings = sanitise(db.getSetting('app'));
     this.pendingBytes = 0; this.todayBytes = db.usage(today()); this.day = today();
     this.usage = (b) => { this.pendingBytes += b; };
     this.http = new Http({ fetchFn, usage: this.usage, secureDns: () => this.settings.secureDns });
+    this.meta = noMeta ? { coins: {}, sectors: {}, at: 0, info: () => null, due: () => false, refresh: async () => {} } : new Meta({ http: this.http, db, now, log });
+    this.alerts = new Alerts({ db, now }); this.overrides = db.overrides();
     this.instruments = new Map();
     this.pools = new Map();
     this.health = {};          // "exchange:market" -> state
@@ -32,7 +37,8 @@ class Engine {
   async start() {
     this.every(5000, () => this.tick());
     this.every(2000, () => this.pumpHistory());
-    this.every(15000, () => { this.scanSurges(); this.plan(); });
+    this.every(15000, () => { this.scanSurges(); this.plan(); this.scanAlerts(); });
+    this.every(30000, () => { if (this.meta.due()) return this.meta.refresh(); });
     this.every(10000, () => this.flush());
     this.every(10000, () => this.pollDue());
     this.every(3600000, () => { this.discover(); this.db.prune(this.settings.retentionDays); });
@@ -285,6 +291,50 @@ class Engine {
     }
   }
 
+  sectorList(key, isNew) { return sectorsOf(key, this.meta.sectors, this.overrides, isNew); }
+  scanAlerts() {
+    const cfg = this.settings.alerts, now = this.now();
+    if (!cfg.enabled || !this.meta) return;
+    const rows = this.snapshot({ tf: '24h' }).rows;
+    const by = this.groups(this.active());
+    for (const r of rows) { const c = M.combine(by.get(r.k), '15m', now); r.p15 = c.buyPct == null ? null : { buyPct: c.buyPct, vol: c.vol, cov: c.sideCoverage }; }
+    const rankNow = rows.slice().sort((a, b) => b.vol24 - a.vol24).map((r) => r.k);
+    this.alerts.evaluate({ rows, cfg, watch: this.db.watchedAlertAssets(), newListings: this.db.listings(now - 3600000).map((l) => ({ ...l, symbol: l.symbol })), rankNow });
+  }
+  setOverride(asset, sectors) { this.db.setOverride(asset, sectors); this.overrides = this.db.overrides(); }
+  sectorStats(filter = {}) {
+    const snap = this.snapshot(filter), out = new Map(NAMES.map((n) => [n, { sector: n, rows: [] }]));
+    let total = 0;
+    for (const r of snap.rows) { total += r.vol || 0; for (const s of r.sec) out.get(s).rows.push(r); }
+    const list = [...out.values()].map(({ sector, rows }) => {
+      let vol = 0, buy = 0, sell = 0, cmpCur = 0, cmpPrev = 0, top = null, fast = null;
+      for (const r of rows) {
+        vol += r.vol || 0; buy += r.buy || 0; sell += r.sell || 0;
+        if (r.dv != null && r.vol) { cmpCur += r.vol; cmpPrev += r.vol / (1 + r.dv / 100); }
+        if (r.vol != null && (!top || r.vol > top.vol)) top = r;
+        if (r.accel != null && r.vol && (!fast || r.accel > fast.accel)) fast = r;
+      }
+      const side = buy + sell;
+      return { sector, coins: rows.length, active: rows.filter((r) => r.vol != null).length, vol, share: total > 0 ? (vol / total) * 100 : null, change: cmpPrev > 0 ? (cmpCur / cmpPrev - 1) * 100 : null, buyPct: side > 0 ? (buy / side) * 100 : null, top: top && top.k, fast: fast && { k: fast.k, accel: fast.accel }, surging: rows.filter((r) => r.surge).length };
+    });
+    return { tf: snap.tf, ts: snap.ts, sectors: list.filter((s) => s.coins), status: snap.status };
+  }
+  exchangeStats(filter = {}) {
+    const tf = M.TIMEFRAMES[filter.tf] ? filter.tf : '24h', now = this.now(), out = [];
+    let grand = 0;
+    for (const ex of Object.keys(this.adapters)) {
+      const part = (market) => this.active().filter((i) => i.exchange === ex && (!market || i.market === market));
+      const all = part(), c = M.combine(all, tf, now);
+      const mk = (m) => { const x = M.combine(part(m), tf, now); return { vol: x.vol, buyPct: x.buyPct, coins: part(m).length, live: part(m).filter((i) => i.liveSince && i.confirmed).length }; };
+      const byAsset = new Map();
+      for (const i of all) byAsset.set(i.asset, (byAsset.get(i.asset) || 0) + (M.combine([i], tf, now).vol || 0));
+      const leaders = [...byAsset].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, v]) => ({ k, vol: v }));
+      grand += c.vol || 0;
+      out.push({ exchange: ex, name: this.adapters[ex].name, enabled: !!this.settings.exchanges[ex], vol: c.vol, buy: c.buy, sell: c.sell, buyPct: c.buyPct, spot: mk('spot'), perp: mk('perp'), coins: byAsset.size, leaders, vol24: all.reduce((x, i) => x + (i.vol24 || 0) * i.rate, 0), have: c.have, of: c.of });
+    }
+    for (const o of out) o.share = grand > 0 && o.vol != null ? (o.vol / grand) * 100 : null;
+    return { tf, ts: now, exchanges: out, status: this.status() };
+  }
   // ------------------------------------------------------------------ queries for the UI
   groups(list) { const g = new Map(); for (const i of list) { if (!i.asset) continue; if (!g.has(i.asset)) g.set(i.asset, []); g.get(i.asset).push(i); } return g; }
   main(list) { return list.reduce((a, b) => ((b.vol24 || 0) > (a.vol24 || 0) ? b : a), list[0]); }
@@ -292,7 +342,7 @@ class Engine {
 
   snapshot(filter = {}) {
     const tf = M.TIMEFRAMES[filter.tf] ? filter.tf : '24h', now = this.now();
-    const rows = [];
+    const rows = [], hidden = new Set(this.settings.hiddenSectors);
     for (const [key, list] of this.groups(this.select(filter))) {
       const c = M.combine(list, tf, now), top = this.main(list), s = this.surges.get(key);
       const day = list.reduce((x, i) => x + (i.vol24 || 0) * i.rate, 0);
@@ -305,6 +355,9 @@ class Engine {
         top: top.exchange, topShare: day > 0 ? ((top.vol24 || 0) * top.rate) / day : null,
         isNew: list.some((i) => i.listedAt && now - i.listedAt < 172800000)
       });
+      const row = rows[rows.length - 1], info = this.meta.info(key);
+      row.sec = this.sectorList(key, row.isNew); row.name = info ? info.name : null;
+      if ((filter.sector && filter.sector !== 'all' && !row.sec.includes(filter.sector)) || (!filter.sector || filter.sector === 'all' ? row.sec.every((s) => hidden.has(s)) && hidden.size : false)) rows.pop();
     }
     rows.sort((a, b) => (b.vol != null ? b.vol : -1) - (a.vol != null ? a.vol : -1) || b.vol24 - a.vol24);
     return { tf, ts: now, rows, status: this.status() };
@@ -317,6 +370,7 @@ class Engine {
     return {
       mode: this.mode(), chosenMode: this.settings.mode, limitReached: this.overLimit() && this.settings.mode !== 'saver',
       todayMB: (this.todayBytes + this.pendingBytes) / 1e6, limitMB: limit, usdcRate: this.usdcRate || 1,
+      coinInfo: { at: this.meta.at || 0, error: this.meta.error || null, coins: Object.keys(this.meta.coins).length, missing: this.meta.missing || [] },
       historyPending: this.jobs.hour.length + this.jobs.minute.length,
       markets: this.enabledPairs().map(([ex, m]) => {
         const h = this.h(ex, m), c = counts[`${ex}:${m}`] || [0, 0], age = h.dataAt ? now - h.dataAt : null;
@@ -347,6 +401,7 @@ class Engine {
     })).sort((a, b) => (b.frames['24h'].vol || 0) - (a.frames['24h'].vol || 0));
     return {
       key, price: top.price != null ? top.price / top.mult : null, change: top.change, frames, venues,
+      info: this.meta.info(key), sectors: this.sectorList(key, list.some((i) => i.listedAt && now - i.listedAt < 172800000)), allSectors: NAMES, overridden: !!(this.overrides[key] || this.overrides[key.split('@')[0]]),
       accel: M.acceleration(list, now), surge: this.surges.get(key) || null, charts: this.charts(list, now), ts: now
     };
   }
